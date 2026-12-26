@@ -1,0 +1,6 @@
+{
+  "name": "旅じたく",
+  "description": "持ち物チェックリスト・出発前タスク・日付ごとの旅程タイムラインをまとめて管理できる旅行準備アプリ",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

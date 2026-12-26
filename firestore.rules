@@ -1,0 +1,515 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 10 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidDate(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidTime(t) {
+      return t is string && t.size() == 5 && t.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidTimeZoneId(tz) {
+      return tz is string && tz.size() >= 1 && tz.size() <= 64 && tz.matches('^[A-Za-z0-9_/+\\-]+$');
+    }
+
+    function isValidCurrencyCode(code) {
+      return code is string && code.size() == 3 && code.matches('^[A-Z]{3}$');
+    }
+
+    function isTripMember(tripId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/trips/$(tripId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids;
+    }
+
+    function isTripOwner(tripId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/trips/$(tripId)) &&
+             get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
+    }
+
+    function legacyTripExists(userId, tripId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/trips/$(tripId));
+    }
+
+    // Shared Entity Validators
+    function isValidSharedTrip(data) {
+      return isValidId(data.ownerUid) &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 12 &&
+             (data.ownerUid in data.memberUids) &&
+             (!('memberNames' in data) || (data.memberNames is map && data.memberNames.size() <= 12)) &&
+             (!('inviteCode' in data) || data.inviteCode == '' || isValidInviteCode(data.inviteCode)) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.destination is string && data.destination.size() >= 1 && data.destination.size() <= 60 &&
+             isValidDate(data.startDate) &&
+             isValidDate(data.endDate) &&
+             data.startDate <= data.endDate &&
+             data.themeColor is string && data.themeColor.size() <= 20 &&
+             data.themeColor in ['TEAL', 'TERRACOTTA', 'INDIGO', 'SAGE', 'AMBER'] &&
+             (!('timeZoneId' in data) || isValidTimeZoneId(data.timeZoneId)) &&
+             (!('currencyCode' in data) || isValidCurrencyCode(data.currencyCode)) &&
+             (!('exchangeRateToJpy' in data) || (data.exchangeRateToJpy is number && data.exchangeRateToJpy > 0 && data.exchangeRateToJpy <= 1000000)) &&
+             (!('budgetJpy' in data) || (data.budgetJpy is int && data.budgetJpy >= 0 && data.budgetJpy <= 100000000)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPackingItem(data) {
+      return isValidId(data.tripId) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.category is string && data.category.size() <= 20 &&
+             data.category in ['ESSENTIALS', 'CLOTHING', 'GADGETS', 'TOILETRIES', 'OTHER'] &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 99 &&
+             data.packed is bool &&
+             data.essential is bool &&
+             (!('assigneeName' in data) || (data.assigneeName is string && data.assigneeName.size() <= 40)) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidScheduleEvent(data) {
+      return isValidId(data.tripId) &&
+             isValidDate(data.date) &&
+             isValidTime(data.startTime) &&
+             (!('endTime' in data) || (isValidTime(data.endTime) && data.endTime >= data.startTime)) &&
+             (!('timeZoneMode' in data) || (data.timeZoneMode is string && data.timeZoneMode.size() <= 10 && data.timeZoneMode in ['LOCAL', 'JST'])) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             (!('location' in data) || (data.location is string && data.location.size() <= 120)) &&
+             data.category is string && data.category.size() <= 20 &&
+             data.category in ['TRANSPORT', 'SIGHTSEEING', 'FOOD', 'HOTEL', 'SHOPPING', 'OTHER'] &&
+             (!('memo' in data) || (data.memo is string && data.memo.size() <= 300)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPrepTask(data) {
+      return isValidId(data.tripId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.timing is string && data.timing.size() <= 20 &&
+             data.timing in ['MONTH_BEFORE', 'WEEK_BEFORE', 'DAY_BEFORE', 'DEPARTURE_DAY'] &&
+             data.completed is bool &&
+             (!('assigneeName' in data) || (data.assigneeName is string && data.assigneeName.size() <= 40)) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExpenseItem(data) {
+      return isValidId(data.tripId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.category is string && data.category.size() <= 20 &&
+             data.category in ['TRANSPORT', 'HOTEL', 'FOOD', 'SIGHTSEEING', 'SHOPPING', 'OTHER'] &&
+             data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+             isValidCurrencyCode(data.currencyCode) &&
+             data.amountJpy is int && data.amountJpy >= 0 && data.amountJpy <= 100000000 &&
+             (!('paidBy' in data) || (data.paidBy is string && data.paidBy.size() <= 40)) &&
+             (!('splitCount' in data) || (data.splitCount is int && data.splitCount >= 1 && data.splitCount <= 20)) &&
+             isValidDate(data.date) &&
+             (!('memo' in data) || (data.memo is string && data.memo.size() <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBookingItem(data) {
+      return isValidId(data.tripId) &&
+             data.type is string && data.type.size() <= 20 &&
+             data.type in ['FLIGHT', 'HOTEL', 'TRAIN', 'ACTIVITY', 'RENTAL_CAR', 'OTHER'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             (!('provider' in data) || (data.provider is string && data.provider.size() <= 80)) &&
+             (!('confirmationCode' in data) || (data.confirmationCode is string && data.confirmationCode.size() <= 60)) &&
+             isValidDate(data.date) &&
+             (!('time' in data) || data.time == '' || isValidTime(data.time)) &&
+             (!('endDate' in data) || data.endDate == '' || (isValidDate(data.endDate) && data.endDate >= data.date)) &&
+             (!('location' in data) || (data.location is string && data.location.size() <= 120)) &&
+             (!('seatOrRoom' in data) || (data.seatOrRoom is string && data.seatOrRoom.size() <= 60)) &&
+             (!('memo' in data) || (data.memo is string && data.memo.size() <= 300)) &&
+             (!('localImagePath' in data) || (data.localImagePath is string && data.localImagePath.size() <= 160)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGuideItem(data) {
+      return isValidId(data.tripId) &&
+             data.kind is string && data.kind.size() <= 20 &&
+             data.kind in ['EMERGENCY', 'PHRASE', 'RULE', 'TIP'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 400 &&
+             (!('pronunciation' in data) || (data.pronunciation is string && data.pronunciation.size() <= 160)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 40)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidParkPlanItem(data) {
+      return isValidId(data.tripId) &&
+             data.parkId is string && data.parkId in ['DLR', 'DCA', 'USH'] &&
+             isValidId(data.spotId) &&
+             data.status is string && data.status in ['WANT', 'MUST', 'DONE'] &&
+             (!('memo' in data) || (data.memo is string && data.memo.size() <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidJournalEntry(data) {
+      return isValidId(data.tripId) &&
+             isValidDate(data.date) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             (!('location' in data) || (data.location is string && data.location.size() <= 120)) &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             data.mood is string && data.mood in ['AMAZING', 'FUN', 'DELICIOUS', 'RELAXED', 'SURPRISED'] &&
+             (!('content' in data) || (data.content is string && data.content.size() <= 600)) &&
+             (!('localImagePath' in data) || (data.localImagePath is string && data.localImagePath.size() <= 160)) &&
+             (!('authorName' in data) || (data.authorName is string && data.authorName.size() <= 40)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Invite code lookup (point-get only, never listable)
+    match /tripInvites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       incoming().keys().hasAll(['tripId', 'ownerUid', 'tripTitle', 'destination', 'createdAt']) &&
+                       incoming().keys().hasOnly(['tripId', 'ownerUid', 'tripTitle', 'destination', 'createdAt']) &&
+                       isValidId(incoming().tripId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().tripTitle is string && incoming().tripTitle.size() >= 1 && incoming().tripTitle.size() <= 60 &&
+                       incoming().destination is string && incoming().destination.size() >= 1 && incoming().destination.size() <= 60 &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isTripOwner(incoming().tripId);
+
+      allow delete: if isSignedIn() && existing().ownerUid == request.auth.uid;
+    }
+
+    // Shared & personal Trips collection
+    match /trips/{tripId} {
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+      allow get: if isSignedIn() && isValidId(tripId) && (request.auth.uid in resource.data.memberUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(tripId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'title', 'destination', 'startDate', 'endDate', 'themeColor', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'memberUids', 'memberNames', 'inviteCode',
+                         'title', 'destination', 'startDate', 'endDate', 'themeColor',
+                         'timeZoneId', 'currencyCode', 'exchangeRateToJpy', 'budgetJpy',
+                         'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSharedTrip(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(tripId) &&
+                       isValidSharedTrip(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'memberUids', 'memberNames', 'inviteCode',
+                         'title', 'destination', 'startDate', 'endDate', 'themeColor',
+                         'timeZoneId', 'currencyCode', 'exchangeRateToJpy', 'budgetJpy',
+                         'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       (
+                         // Action 1: Existing member edits trip details, timezone, currency/budget, notes
+                         (
+                           (request.auth.uid in existing().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'destination', 'startDate', 'endDate', 'themeColor',
+                             'timeZoneId', 'currencyCode', 'exchangeRateToJpy', 'budgetJpy',
+                             'notes', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Owner updates invite code or member list
+                         (
+                           existing().ownerUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'inviteCode', 'memberUids', 'memberNames', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 3: Non-owner member leaves trip (removes only self)
+                         (
+                           (request.auth.uid in existing().memberUids) &&
+                           existing().ownerUid != request.auth.uid &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAt'])
+                         ) ||
+                         // Action 4: New companion joins via active inviteCode
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           ('inviteCode' in existing()) &&
+                           isValidInviteCode(existing().inviteCode) &&
+                           exists(/databases/$(database)/documents/tripInvites/$(existing().inviteCode)) &&
+                           get(/databases/$(database)/documents/tripInvites/$(existing().inviteCode)).data.tripId == tripId &&
+                           (request.auth.uid in incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(tripId) && existing().ownerUid == request.auth.uid;
+
+      // Packing items subcollection
+      match /packingItems/{itemId} {
+        allow list: if isTripMember(tripId);
+        allow get: if isValidId(tripId) && isValidId(itemId) && isTripMember(tripId);
+
+        allow create: if isValidId(tripId) &&
+                         isValidId(itemId) &&
+                         isTripMember(tripId) &&
+                         incoming().tripId == tripId &&
+                         incoming().keys().hasAll(['tripId', 'name', 'category', 'quantity', 'packed', 'essential', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'name', 'category', 'quantity', 'packed', 'essential', 'assigneeName', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidPackingItem(incoming());
+
+        allow update: if isValidId(tripId) &&
+                         isValidId(itemId) &&
+                         isTripMember(tripId) &&
+                         isValidPackingItem(incoming()) &&
+                         incoming().tripId == existing().tripId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly(['tripId', 'name', 'category', 'quantity', 'packed', 'essential', 'assigneeName', 'note', 'createdAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'quantity', 'packed', 'essential', 'assigneeName', 'note', 'updatedAt']);
+
+        allow delete: if isValidId(tripId) && isValidId(itemId) && isTripMember(tripId);
+      }
+
+      // Itinerary schedule events subcollection
+      match /scheduleEvents/{eventId} {
+        allow list: if isTripMember(tripId);
+        allow get: if isValidId(tripId) && isValidId(eventId) && isTripMember(tripId);
+
+        allow create: if isValidId(tripId) &&
+                         isValidId(eventId) &&
+                         isTripMember(tripId) &&
+                         incoming().tripId == tripId &&
+                         incoming().keys().hasAll(['tripId', 'date', 'startTime', 'title', 'category', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'date', 'startTime', 'endTime', 'timeZoneMode', 'title', 'location', 'category', 'memo', 'createdAt', 'updatedAt']) &&
+                         isValidScheduleEvent(incoming());
+
+        allow update: if isValidId(tripId) &&
+                         isValidId(eventId) &&
+                         isTripMember(tripId) &&
+                         isValidScheduleEvent(incoming()) &&
+                         incoming().tripId == existing().tripId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly(['tripId', 'date', 'startTime', 'endTime', 'timeZoneMode', 'title', 'location', 'category', 'memo', 'createdAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['date', 'startTime', 'endTime', 'timeZoneMode', 'title', 'location', 'category', 'memo', 'updatedAt']);
+
+        allow delete: if isValidId(tripId) && isValidId(eventId) && isTripMember(tripId);
+      }
+
+      // Pre-trip preparation tasks subcollection
+      match /prepTasks/{taskId} {
+        allow list: if isTripMember(tripId);
+        allow get: if isValidId(tripId) && isValidId(taskId) && isTripMember(tripId);
+
+        allow create: if isValidId(tripId) &&
+                         isValidId(taskId) &&
+                         isTripMember(tripId) &&
+                         incoming().tripId == tripId &&
+                         incoming().keys().hasAll(['tripId', 'title', 'timing', 'completed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'title', 'timing', 'completed', 'assigneeName', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidPrepTask(incoming());
+
+        allow update: if isValidId(tripId) &&
+                         isValidId(taskId) &&
+                         isTripMember(tripId) &&
+                         isValidPrepTask(incoming()) &&
+                         incoming().tripId == existing().tripId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly(['tripId', 'title', 'timing', 'completed', 'assigneeName', 'note', 'createdAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'timing', 'completed', 'assigneeName', 'note', 'updatedAt']);
+
+        allow delete: if isValidId(tripId) && isValidId(taskId) && isTripMember(tripId);
+      }
+
+      // Budget & currency expenses subcollection
+      match /expenses/{expenseId} {
+        allow list: if isTripMember(tripId);
+        allow get: if isValidId(tripId) && isValidId(expenseId) && isTripMember(tripId);
+
+        allow create: if isValidId(tripId) &&
+                         isValidId(expenseId) &&
+                         isTripMember(tripId) &&
+                         incoming().tripId == tripId &&
+                         incoming().keys().hasAll(['tripId', 'title', 'category', 'amount', 'currencyCode', 'amountJpy', 'date', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'title', 'category', 'amount', 'currencyCode', 'amountJpy', 'paidBy', 'splitCount', 'date', 'memo', 'createdAt', 'updatedAt']) &&
+                         isValidExpenseItem(incoming());
+
+        allow update: if isValidId(tripId) &&
+                         isValidId(expenseId) &&
+                         isTripMember(tripId) &&
+                         isValidExpenseItem(incoming()) &&
+                         incoming().tripId == existing().tripId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly(['tripId', 'title', 'category', 'amount', 'currencyCode', 'amountJpy', 'paidBy', 'splitCount', 'date', 'memo', 'createdAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'amount', 'currencyCode', 'amountJpy', 'paidBy', 'splitCount', 'date', 'memo', 'updatedAt']);
+
+        allow delete: if isValidId(tripId) && isValidId(expenseId) && isTripMember(tripId);
+      }
+
+      // Bookings & ticket confirmations subcollection
+      match /bookings/{bookingId} {
+        allow list: if isTripMember(tripId);
+        allow get: if isValidId(tripId) && isValidId(bookingId) && isTripMember(tripId);
+
+        allow create: if isValidId(tripId) &&
+                         isValidId(bookingId) &&
+                         isTripMember(tripId) &&
+                         incoming().tripId == tripId &&
+                         incoming().keys().hasAll(['tripId', 'type', 'title', 'date', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'type', 'title', 'provider', 'confirmationCode', 'date', 'time', 'endDate', 'location', 'seatOrRoom', 'memo', 'localImagePath', 'createdAt', 'updatedAt']) &&
+                         isValidBookingItem(incoming());
+
+        allow update: if isValidId(tripId) &&
+                         isValidId(bookingId) &&
+                         isTripMember(tripId) &&
+                         isValidBookingItem(incoming()) &&
+                         incoming().tripId == existing().tripId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly(['tripId', 'type', 'title', 'provider', 'confirmationCode', 'date', 'time', 'endDate', 'location', 'seatOrRoom', 'memo', 'localImagePath', 'createdAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'provider', 'confirmationCode', 'date', 'time', 'endDate', 'location', 'seatOrRoom', 'memo', 'localImagePath', 'updatedAt']);
+
+        allow delete: if isValidId(tripId) && isValidId(bookingId) && isTripMember(tripId);
+      }
+
+      // Local destination guide items subcollection
+      match /guideItems/{itemId} {
+        allow list: if isTripMember(tripId);
+        allow get: if isValidId(tripId) && isValidId(itemId) && isTripMember(tripId);
+
+        allow create: if isValidId(tripId) &&
+                         isValidId(itemId) &&
+                         isTripMember(tripId) &&
+                         incoming().tripId == tripId &&
+                         incoming().keys().hasAll(['tripId', 'kind', 'title', 'content', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'kind', 'title', 'content', 'pronunciation', 'phoneNumber', 'createdAt', 'updatedAt']) &&
+                         isValidGuideItem(incoming());
+
+        allow update: if isValidId(tripId) &&
+                         isValidId(itemId) &&
+                         isTripMember(tripId) &&
+                         isValidGuideItem(incoming()) &&
+                         incoming().tripId == existing().tripId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly(['tripId', 'kind', 'title', 'content', 'pronunciation', 'phoneNumber', 'createdAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'title', 'content', 'pronunciation', 'phoneNumber', 'updatedAt']);
+
+        allow delete: if isValidId(tripId) && isValidId(itemId) && isTripMember(tripId);
+      }
+
+      // California 3-park attraction/show/dining plan items subcollection
+      match /parkPlans/{spotId} {
+        allow list: if isTripMember(tripId);
+        allow get: if isValidId(tripId) && isValidId(spotId) && isTripMember(tripId);
+
+        allow create: if isValidId(tripId) &&
+                         isValidId(spotId) &&
+                         isTripMember(tripId) &&
+                         incoming().tripId == tripId &&
+                         incoming().spotId == spotId &&
+                         incoming().keys().hasAll(['tripId', 'parkId', 'spotId', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'parkId', 'spotId', 'status', 'memo', 'createdAt', 'updatedAt']) &&
+                         isValidParkPlanItem(incoming());
+
+        allow update: if isValidId(tripId) &&
+                         isValidId(spotId) &&
+                         isTripMember(tripId) &&
+                         isValidParkPlanItem(incoming()) &&
+                         incoming().tripId == existing().tripId &&
+                         incoming().spotId == existing().spotId &&
+                         incoming().parkId == existing().parkId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly(['tripId', 'parkId', 'spotId', 'status', 'memo', 'createdAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'memo', 'updatedAt']);
+
+        allow delete: if isValidId(tripId) && isValidId(spotId) && isTripMember(tripId);
+      }
+
+      // Travel journal / memory diary entries subcollection
+      match /journalEntries/{entryId} {
+        allow list: if isTripMember(tripId);
+        allow get: if isValidId(tripId) && isValidId(entryId) && isTripMember(tripId);
+
+        allow create: if isValidId(tripId) &&
+                         isValidId(entryId) &&
+                         isTripMember(tripId) &&
+                         incoming().tripId == tripId &&
+                         incoming().keys().hasAll(['tripId', 'date', 'title', 'rating', 'mood', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'date', 'title', 'location', 'rating', 'mood', 'content', 'localImagePath', 'authorName', 'createdAt', 'updatedAt']) &&
+                         isValidJournalEntry(incoming());
+
+        allow update: if isValidId(tripId) &&
+                         isValidId(entryId) &&
+                         isTripMember(tripId) &&
+                         isValidJournalEntry(incoming()) &&
+                         incoming().tripId == existing().tripId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly(['tripId', 'date', 'title', 'location', 'rating', 'mood', 'content', 'localImagePath', 'authorName', 'createdAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['date', 'title', 'location', 'rating', 'mood', 'content', 'localImagePath', 'authorName', 'updatedAt']);
+
+        allow delete: if isValidId(tripId) && isValidId(entryId) && isTripMember(tripId);
+      }
+    }
+
+    // Legacy user-scoped trips (read/delete retained for seamless one-time migration)
+    match /users/{userId}/trips/{tripId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(tripId);
+      allow delete: if isOwner(userId) && isValidId(tripId);
+
+      match /packingItems/{itemId} {
+        allow list, get, delete: if isOwner(userId);
+      }
+      match /scheduleEvents/{eventId} {
+        allow list, get, delete: if isOwner(userId);
+      }
+      match /prepTasks/{taskId} {
+        allow list, get, delete: if isOwner(userId);
+      }
+    }
+  }
+}

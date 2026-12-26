@@ -1,0 +1,280 @@
+{
+  "entities": {
+    "Trip": {
+      "title": "Trip",
+      "description": "A travel plan supporting real-time companion sharing, timezone, currency/budget, and notes.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the trip owner."
+        },
+        "memberUids": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "List of authenticated member UIDs with real-time access (1-12 members)."
+        },
+        "memberNames": {
+          "type": "object",
+          "description": "Optional map of member UID to display name."
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Optional 6-10 char uppercase alphanumeric invite code for companions."
+        },
+        "title": {
+          "type": "string",
+          "description": "Trip title (1-60 chars)."
+        },
+        "destination": {
+          "type": "string",
+          "description": "Destination name (1-60 chars)."
+        },
+        "startDate": {
+          "type": "string",
+          "format": "date",
+          "description": "Trip start date in YYYY-MM-DD format."
+        },
+        "endDate": {
+          "type": "string",
+          "format": "date",
+          "description": "Trip end date in YYYY-MM-DD format (>= startDate)."
+        },
+        "themeColor": {
+          "type": "string",
+          "enum": ["TEAL", "TERRACOTTA", "INDIGO", "SAGE", "AMBER"],
+          "description": "Visual accent theme for the trip card."
+        },
+        "timeZoneId": {
+          "type": "string",
+          "description": "Optional IANA destination timezone ID."
+        },
+        "currencyCode": {
+          "type": "string",
+          "description": "Optional 3-letter ISO currency code for local destination currency (e.g. JPY, USD, EUR)."
+        },
+        "exchangeRateToJpy": {
+          "type": "number",
+          "description": "Optional conversion rate (1 unit of currencyCode in JPY)."
+        },
+        "budgetJpy": {
+          "type": "integer",
+          "description": "Optional total trip budget target in JPY."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional general trip notes (0-500 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "memberUids", "title", "destination", "startDate", "endDate", "themeColor", "createdAt", "updatedAt"]
+    },
+    "TripInvite": {
+      "title": "TripInvite",
+      "description": "Lookup document keyed by invite code enabling companions to join a shared trip.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "tripTitle": { "type": "string" },
+        "destination": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "ownerUid", "tripTitle", "destination", "createdAt"]
+    },
+    "PackingItem": {
+      "title": "PackingItem",
+      "description": "A packing checklist item belonging to a trip, with optional companion assignee.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["ESSENTIALS", "CLOTHING", "GADGETS", "TOILETRIES", "OTHER"] },
+        "quantity": { "type": "integer" },
+        "packed": { "type": "boolean" },
+        "essential": { "type": "boolean" },
+        "assigneeName": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "name", "category", "quantity", "packed", "essential", "createdAt", "updatedAt"]
+    },
+    "ScheduleEvent": {
+      "title": "ScheduleEvent",
+      "description": "A date-organized itinerary timeline item supporting LOCAL or JST time basis.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "timeZoneMode": { "type": "string", "enum": ["LOCAL", "JST"] },
+        "title": { "type": "string" },
+        "location": { "type": "string" },
+        "category": { "type": "string", "enum": ["TRANSPORT", "SIGHTSEEING", "FOOD", "HOTEL", "SHOPPING", "OTHER"] },
+        "memo": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "date", "startTime", "title", "category", "createdAt", "updatedAt"]
+    },
+    "PrepTask": {
+      "title": "PrepTask",
+      "description": "A pre-departure preparation task grouped by timing phase.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "title": { "type": "string" },
+        "timing": { "type": "string", "enum": ["MONTH_BEFORE", "WEEK_BEFORE", "DAY_BEFORE", "DEPARTURE_DAY"] },
+        "completed": { "type": "boolean" },
+        "assigneeName": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "title", "timing", "completed", "createdAt", "updatedAt"]
+    },
+    "ExpenseItem": {
+      "title": "ExpenseItem",
+      "description": "A trip budget expense recorded in local currency or JPY with optional split count.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["TRANSPORT", "HOTEL", "FOOD", "SIGHTSEEING", "SHOPPING", "OTHER"] },
+        "amount": { "type": "number" },
+        "currencyCode": { "type": "string" },
+        "amountJpy": { "type": "integer" },
+        "paidBy": { "type": "string" },
+        "splitCount": { "type": "integer" },
+        "date": { "type": "string", "format": "date" },
+        "memo": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "title", "category", "amount", "currencyCode", "amountJpy", "date", "createdAt", "updatedAt"]
+    },
+    "BookingItem": {
+      "title": "BookingItem",
+      "description": "Flight, hotel, rail, or activity booking details with confirmation code and optional local screenshot reference.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "type": { "type": "string", "enum": ["FLIGHT", "HOTEL", "TRAIN", "ACTIVITY", "RENTAL_CAR", "OTHER"] },
+        "title": { "type": "string" },
+        "provider": { "type": "string" },
+        "confirmationCode": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "time": { "type": "string" },
+        "endDate": { "type": "string", "format": "date" },
+        "location": { "type": "string" },
+        "seatOrRoom": { "type": "string" },
+        "memo": { "type": "string" },
+        "localImagePath": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "type", "title", "date", "createdAt", "updatedAt"]
+    },
+    "GuideItem": {
+      "title": "GuideItem",
+      "description": "Local destination guide entry such as emergency contact, useful phrase, carry-on rule, or etiquette tip.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["EMERGENCY", "PHRASE", "RULE", "TIP"] },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "pronunciation": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "kind", "title", "content", "createdAt", "updatedAt"]
+    },
+    "ParkPlanItem": {
+      "title": "ParkPlanItem",
+      "description": "Synced attraction/show/dining wishlist & completion state for California theme parks (Disneyland, DCA, Universal Studios Hollywood).",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "parkId": { "type": "string", "enum": ["DLR", "DCA", "USH"] },
+        "spotId": { "type": "string" },
+        "status": { "type": "string", "enum": ["WANT", "MUST", "DONE"] },
+        "memo": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "parkId", "spotId", "status", "createdAt", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "A travel memory/diary log entry with date, rating, mood, notes, and optional local photo reference.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "title": { "type": "string" },
+        "location": { "type": "string" },
+        "rating": { "type": "integer" },
+        "mood": { "type": "string", "enum": ["AMAZING", "FUN", "DELICIOUS", "RELAXED", "SURPRISED"] },
+        "content": { "type": "string" },
+        "localImagePath": { "type": "string" },
+        "authorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "date", "title", "rating", "mood", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/Trip" },
+      "description": "Shared and personal travel plans accessible to memberUids."
+    },
+    "/tripInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/TripInvite" },
+      "description": "Point-lookup invite codes for joining shared trips."
+    },
+    "/trips/{tripId}/packingItems/{itemId}": {
+      "schema": { "$ref": "#/entities/PackingItem" },
+      "description": "Packing checklist items for a trip."
+    },
+    "/trips/{tripId}/scheduleEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/ScheduleEvent" },
+      "description": "Itinerary timeline events for a trip."
+    },
+    "/trips/{tripId}/prepTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/PrepTask" },
+      "description": "Pre-departure tasks for a trip."
+    },
+    "/trips/{tripId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseItem" },
+      "description": "Budget and currency expense records for a trip."
+    },
+    "/trips/{tripId}/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/BookingItem" },
+      "description": "Flights, hotels, and reservation confirmations for a trip."
+    },
+    "/trips/{tripId}/guideItems/{itemId}": {
+      "schema": { "$ref": "#/entities/GuideItem" },
+      "description": "Local emergency contacts, phrases, carry-on rules, and travel tips."
+    },
+    "/trips/{tripId}/parkPlans/{spotId}": {
+      "schema": { "$ref": "#/entities/ParkPlanItem" },
+      "description": "Synced California 3-park attraction/show/food wishlist and ridden status."
+    },
+    "/trips/{tripId}/journalEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Daily travel journal memories with ratings, moods, notes, and local photo paths."
+    }
+  }
+}

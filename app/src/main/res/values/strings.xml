@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">旅じたく</string>
+    <string name="auth_tagline">持ち物チェックから日付ごとの旅程タイムラインまで、旅の準備をひとつに。</string>
+    <string name="auth_feature_packing">カテゴリ別の持ち物チェック＆定番セット一括追加</string>
+    <string name="auth_feature_timeline">日付ごとのタイムラインで時間と場所をすっきり整理</string>
+    <string name="auth_feature_tasks">出発までの準備タスクと旅行メモをクラウド同期</string>
+    <string name="auth_sign_in_google">Google でサインイン</string>
+    <string name="auth_cloud_note">Googleアカウントでサインインすると、旅行プランが安全に保存されます</string>
+    <string name="cd_hero_travel">旅の風景イラスト</string>
+    <string name="cd_empty_suitcase">旅行用スーツケースのイラスト</string>
+    <string name="cd_switch_trip">旅行を切り替え</string>
+    <string name="cd_edit_trip">旅行を編集</string>
+    <string name="cd_ai_assistant">AI旅行コンシェルジュに相談</string>
+    <string name="cd_share_trip">同行者と共有</string>
+    <string name="cd_account_menu">アカウントと設定</string>
+    <string name="cd_add_item">新しく追加</string>
+    <string name="cd_decrease_qty">数量を減らす</string>
+    <string name="cd_increase_qty">数量を増やす</string>
+    <string name="cd_delete_item">削除</string>
+    <string name="cd_open_maps">地図アプリで開く</string>
+    <string name="empty_trips_title">最初の旅を計画しましょう</string>
+    <string name="empty_trips_subtitle">持ち物・旅程＆宿泊ホテル・予算＆予約・現地ツール＆旅ログ・カリフォルニア3パーク攻略・AI相談まで、旅の準備をひとつに。</string>
+    <string name="empty_trips_cta">新しい旅行を作成</string>
+    <string name="action_ok">決定</string>
+    <string name="action_cancel">キャンセル</string>
+    <string name="action_save">保存</string>
+    <string name="action_create">作成する</string>
+    <string name="action_delete">削除</string>
+    <string name="action_sign_out">サインアウト</string>
+</resources>
