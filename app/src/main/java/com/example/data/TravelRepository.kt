@@ -154,7 +154,8 @@ class TravelRepository(
                 .map { snapshot ->
                     snapshot.toObjects(PackingItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedWith(
-                            compareBy<PackingItem> { it.packed }
+                            compareBy<PackingItem> { it.isFullyDone }
+                                .thenBy { it.packed }
                                 .thenBy { it.resolvedCategory.ordinal }
                                 .thenByDescending { it.essential }
                                 .thenBy { it.name }
@@ -728,13 +729,40 @@ class TravelRepository(
         }
     }
 
-    suspend fun togglePackingItem(userId: String, tripId: String, itemId: String, packed: Boolean): Result<Unit> {
+    suspend fun togglePackingPrepared(userId: String, tripId: String, itemId: String, prepared: Boolean): Result<Unit> {
         val docPath = "trips/$tripId/packingItems/$itemId"
         return try {
             requireUserId(userId)
             packingCollection(tripId).document(itemId).update(
-                mapOf("packed" to packed, "updatedAt" to FieldValue.serverTimestamp())
+                mapOf("prepared" to prepared, "updatedAt" to FieldValue.serverTimestamp())
             ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePackingItem(
+        userId: String,
+        tripId: String,
+        itemId: String,
+        packed: Boolean,
+        alsoMarkPrepared: Boolean = false
+    ): Result<Unit> {
+        val docPath = "trips/$tripId/packingItems/$itemId"
+        return try {
+            requireUserId(userId)
+            val updates = mutableMapOf<String, Any>(
+                "packed" to packed,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (alsoMarkPrepared) {
+                updates["prepared"] = true
+            }
+            packingCollection(tripId).document(itemId).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

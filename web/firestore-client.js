@@ -119,11 +119,48 @@ export async function joinTripByInviteCode(db, user, rawCode) {
   return tripId;
 }
 
-export async function togglePackingItemDoc(db, tripId, itemId, nextPacked) {
+export function detectWebPlatform() {
+  if (typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent || "")) {
+    return "WEB_IOS";
+  }
+  return "WEB";
+}
+
+export async function upsertMemberPresenceDoc(db, tripId, user, online = true) {
+  if (!db || !tripId || !user?.uid) return;
+  const displayName = (user.displayName || user.email?.split("@")[0] || "メンバー").trim().slice(0, 40) || "メンバー";
+  const email = (user.email || "").trim().slice(0, 120);
+  await setDoc(
+    doc(db, "trips", tripId, "memberPresence", user.uid),
+    {
+      tripId,
+      uid: user.uid,
+      displayName,
+      email,
+      platform: detectWebPlatform(),
+      online: Boolean(online),
+      lastSeenAt: serverTimestamp()
+    },
+    { merge: true }
+  );
+}
+
+export async function togglePackingPreparedDoc(db, tripId, itemId, nextPrepared) {
   await updateDoc(doc(db, "trips", tripId, "packingItems", itemId), {
-    packed: nextPacked,
+    prepared: Boolean(nextPrepared),
     updatedAt: serverTimestamp()
   });
+}
+
+export async function togglePackingItemDoc(db, tripId, itemId, nextPacked, alsoMarkPrepared = false) {
+  const payload = {
+    packed: Boolean(nextPacked),
+    updatedAt: serverTimestamp()
+  };
+  if (alsoMarkPrepared) {
+    payload.prepared = true;
+  }
+  await updateDoc(doc(db, "trips", tripId, "packingItems", itemId), payload);
 }
 
 export async function addPackingItemDoc(db, tripId, { name, category, quantity = 1, essential = false, assigneeName = "" }) {
@@ -132,6 +169,7 @@ export async function addPackingItemDoc(db, tripId, { name, category, quantity =
     name: name.trim().slice(0, 80),
     category,
     quantity: Math.max(1, Math.min(99, Number(quantity) || 1)),
+    prepared: false,
     packed: false,
     essential: Boolean(essential),
     assigneeName: assigneeName.trim().slice(0, 40),

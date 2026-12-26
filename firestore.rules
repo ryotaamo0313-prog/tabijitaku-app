@@ -90,12 +90,23 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidMemberPresence(data) {
+      return isValidId(data.tripId) &&
+             isValidId(data.uid) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.platform is string && data.platform in ['ANDROID', 'WEB_IOS', 'WEB'] &&
+             data.online is bool &&
+             isValidTimestamp(data.lastSeenAt);
+    }
+
     function isValidPackingItem(data) {
       return isValidId(data.tripId) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              data.category is string && data.category.size() <= 20 &&
              data.category in ['ESSENTIALS', 'CLOTHING', 'GADGETS', 'TOILETRIES', 'OTHER'] &&
              data.quantity is int && data.quantity >= 1 && data.quantity <= 99 &&
+             (!('prepared' in data) || data.prepared is bool) &&
              data.packed is bool &&
              data.essential is bool &&
              (!('assigneeName' in data) || (data.assigneeName is string && data.assigneeName.size() <= 40)) &&
@@ -301,7 +312,7 @@ service cloud.firestore {
                          isTripMember(tripId) &&
                          incoming().tripId == tripId &&
                          incoming().keys().hasAll(['tripId', 'name', 'category', 'quantity', 'packed', 'essential', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['tripId', 'name', 'category', 'quantity', 'packed', 'essential', 'assigneeName', 'note', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'name', 'category', 'quantity', 'prepared', 'packed', 'essential', 'assigneeName', 'note', 'createdAt', 'updatedAt']) &&
                          isValidPackingItem(incoming());
 
         allow update: if isValidId(tripId) &&
@@ -310,8 +321,8 @@ service cloud.firestore {
                          isValidPackingItem(incoming()) &&
                          incoming().tripId == existing().tripId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().keys().hasOnly(['tripId', 'name', 'category', 'quantity', 'packed', 'essential', 'assigneeName', 'note', 'createdAt', 'updatedAt']) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'quantity', 'packed', 'essential', 'assigneeName', 'note', 'updatedAt']);
+                         incoming().keys().hasOnly(['tripId', 'name', 'category', 'quantity', 'prepared', 'packed', 'essential', 'assigneeName', 'note', 'createdAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'quantity', 'prepared', 'packed', 'essential', 'assigneeName', 'note', 'updatedAt']);
 
         allow delete: if isValidId(tripId) && isValidId(itemId) && isTripMember(tripId);
       }
@@ -492,6 +503,34 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['date', 'title', 'location', 'rating', 'mood', 'content', 'localImagePath', 'authorName', 'updatedAt']);
 
         allow delete: if isValidId(tripId) && isValidId(entryId) && isTripMember(tripId);
+      }
+
+      // Per-member real-time login/online presence subcollection
+      match /memberPresence/{memberUid} {
+        allow list: if isTripMember(tripId);
+        allow get: if isValidId(tripId) && isValidId(memberUid) && isTripMember(tripId);
+
+        allow create: if isValidId(tripId) &&
+                         isValidId(memberUid) &&
+                         isTripMember(tripId) &&
+                         isOwner(memberUid) &&
+                         incoming().tripId == tripId &&
+                         incoming().uid == memberUid &&
+                         incoming().keys().hasAll(['tripId', 'uid', 'displayName', 'platform', 'online', 'lastSeenAt']) &&
+                         incoming().keys().hasOnly(['tripId', 'uid', 'displayName', 'email', 'platform', 'online', 'lastSeenAt']) &&
+                         isValidMemberPresence(incoming());
+
+        allow update: if isValidId(tripId) &&
+                         isValidId(memberUid) &&
+                         isTripMember(tripId) &&
+                         isOwner(memberUid) &&
+                         isValidMemberPresence(incoming()) &&
+                         incoming().tripId == existing().tripId &&
+                         incoming().uid == existing().uid &&
+                         incoming().keys().hasOnly(['tripId', 'uid', 'displayName', 'email', 'platform', 'online', 'lastSeenAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'platform', 'online', 'lastSeenAt']);
+
+        allow delete: if isValidId(tripId) && isValidId(memberUid) && (isOwner(memberUid) || isTripOwner(tripId));
       }
     }
 

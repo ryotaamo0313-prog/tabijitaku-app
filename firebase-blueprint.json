@@ -98,6 +98,7 @@
         "name": { "type": "string" },
         "category": { "type": "string", "enum": ["ESSENTIALS", "CLOTHING", "GADGETS", "TOILETRIES", "OTHER"] },
         "quantity": { "type": "integer" },
+        "prepared": { "type": "boolean" },
         "packed": { "type": "boolean" },
         "essential": { "type": "boolean" },
         "assigneeName": { "type": "string" },
@@ -233,6 +234,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["tripId", "date", "title", "rating", "mood", "createdAt", "updatedAt"]
+    },
+    "MemberPresence": {
+      "title": "MemberPresence",
+      "description": "Real-time login/online presence status and platform for each trip member.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "platform": { "type": "string", "enum": ["ANDROID", "WEB_IOS", "WEB"] },
+        "online": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "uid", "displayName", "platform", "online", "lastSeenAt"]
     }
   },
   "firestore": {
@@ -275,6 +291,10 @@
     "/trips/{tripId}/journalEntries/{entryId}": {
       "schema": { "$ref": "#/entities/JournalEntry" },
       "description": "Daily travel journal memories with ratings, moods, notes, and local photo paths."
+    },
+    "/trips/{tripId}/memberPresence/{memberUid}": {
+      "schema": { "$ref": "#/entities/MemberPresence" },
+      "description": "Per-member real-time login/online presence and device platform."
     }
   }
 }

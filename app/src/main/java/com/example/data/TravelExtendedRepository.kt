@@ -719,4 +719,65 @@ class TravelExtendedRepository(
             Result.failure(e)
         }
     }
+
+    // --- Member Real-Time Presence ---
+
+    private fun presenceCollection(tripId: String) =
+        db.collection("trips").document(tripId).collection("memberPresence")
+
+    fun observeMemberPresence(userId: String, tripId: String): Flow<List<MemberPresence>> = flow {
+        val uid = requireUserId(userId)
+        val path = "trips/$tripId/memberPresence"
+        emitAll(
+            presenceCollection(tripId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(MemberPresence::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, uid, path)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun upsertMemberPresence(
+        userId: String,
+        tripId: String,
+        displayName: String,
+        email: String,
+        online: Boolean
+    ): Result<Unit> {
+        val docPath = "trips/$tripId/memberPresence/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val safeName = displayName.trim().take(40).ifBlank {
+                auth.currentUser?.displayName?.trim()?.take(40)?.takeIf { it.isNotEmpty() }
+                    ?: auth.currentUser?.email?.substringBefore("@")?.take(40)
+                    ?: "メンバー"
+            }
+            val safeEmail = email.trim().take(120).ifBlank {
+                auth.currentUser?.email?.trim()?.take(120).orEmpty()
+            }
+            val payload = mutableMapOf<String, Any>(
+                "tripId" to tripId,
+                "uid" to uid,
+                "displayName" to safeName,
+                "platform" to PresencePlatform.ANDROID.name,
+                "online" to online,
+                "lastSeenAt" to FieldValue.serverTimestamp()
+            )
+            if (safeEmail.isNotEmpty()) {
+                payload["email"] = safeEmail
+            }
+            presenceCollection(tripId).document(uid).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
 }
+

@@ -224,18 +224,20 @@ object IosCalendarAndTextExporter {
 
         if (section == TextShareSection.ALL || section == TextShareSection.PACKING) {
             if (snapshot.packingItems.isNotEmpty()) {
+                val preparedCount = snapshot.packingItems.count { it.prepared }
                 val packedCount = snapshot.packingItems.count { it.packed }
-                sb.appendLine("🧳 持ち物リスト（$packedCount/${snapshot.packingItems.size} 準備済）")
+                sb.appendLine("🧳 持ち物リスト（準備 $preparedCount/${snapshot.packingItems.size} ・ 荷入れ $packedCount/${snapshot.packingItems.size}）")
                 PackingCategory.entries.forEach { cat ->
                     val items = snapshot.packingItems.filter { it.resolvedCategory == cat }
                     if (items.isNotEmpty()) {
                         sb.appendLine("■ ${cat.labelJa}")
                         items.forEach { item ->
-                            val mark = if (item.packed) "☑" else "☐"
+                            val prepMark = if (item.prepared) "☑" else "☐"
+                            val packMark = if (item.packed) "☑" else "☐"
                             val qty = if (item.quantityInt > 1) " ×${item.quantityInt}" else ""
                             val star = if (item.essential) " ★必須" else ""
                             val who = if (item.assigneeName.isNotBlank()) " [${item.assigneeName}]" else ""
-                            sb.appendLine("  $mark ${item.name}$qty$star$who")
+                            sb.appendLine("  [準$prepMark 入$packMark] ${item.name}$qty$star$who")
                         }
                     }
                 }

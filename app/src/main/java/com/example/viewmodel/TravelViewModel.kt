@@ -18,6 +18,7 @@ import com.example.data.GuideItem
 import com.example.data.GuideItemKind
 import com.example.data.JournalEntry
 import com.example.data.JournalMood
+import com.example.data.MemberPresence
 import com.example.data.PackingCategory
 import com.example.data.PackingItem
 import com.example.data.PackingPresetPack
@@ -234,6 +235,28 @@ class TravelViewModel(
                 .catch { emit(UiState.Error(unwrapFirestoreError(it).message ?: "旅ログの読み込みに失敗しました")) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    val memberPresenceState: StateFlow<List<MemberPresence>> = activeTrip
+        .map { it?.id }
+        .flatMapLatest { tripId ->
+            if (tripId.isNullOrBlank()) flowOf(emptyList())
+            else extendedRepository.observeMemberPresence(currentUserId, tripId)
+                .catch { emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    fun updateMyPresence(tripId: String, displayName: String, email: String, online: Boolean) {
+        if (tripId.isBlank()) return
+        viewModelScope.launch {
+            extendedRepository.upsertMemberPresence(
+                userId = currentUserId,
+                tripId = tripId,
+                displayName = displayName,
+                email = email,
+                online = online
+            )
+        }
+    }
 
     fun selectTab(tab: MainTab) { _selectedTab.value = tab }
     fun selectManageSubTab(subTab: ManageSubTab) { _selectedManageSubTab.value = subTab }
@@ -518,10 +541,23 @@ class TravelViewModel(
         }
     }
 
-    fun togglePackingItem(tripId: String, item: PackingItem) {
+    fun togglePackingPrepared(tripId: String, item: PackingItem) {
         viewModelScope.launch {
-            repository.togglePackingItem(currentUserId, tripId, item.id, !item.packed)
-                .onFailure { _snackbarMessages.tryEmit(it.message ?: "更新に失敗しました") }
+            repository.togglePackingPrepared(currentUserId, tripId, item.id, !item.prepared)
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "準備チェックの更新に失敗しました") }
+        }
+    }
+
+    fun togglePackingItem(tripId: String, item: PackingItem) {
+        val nextPacked = !item.packed
+        viewModelScope.launch {
+            repository.togglePackingItem(
+                userId = currentUserId,
+                tripId = tripId,
+                itemId = item.id,
+                packed = nextPacked,
+                alsoMarkPrepared = nextPacked && !item.prepared
+            ).onFailure { _snackbarMessages.tryEmit(it.message ?: "荷入れチェックの更新に失敗しました") }
         }
     }
 

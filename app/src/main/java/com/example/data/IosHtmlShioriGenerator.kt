@@ -39,6 +39,7 @@ object IosHtmlShioriGenerator {
             .map { TravelTimeZoneUtils.resolveScheduleTimes(it, tripTz) }
             .sortedBy { it.startEpochMillis }
         val eventsByDate = resolvedEvents.groupBy { it.localDateIso }
+        val preparedCount = snapshot.packingItems.count { it.prepared }
         val packedCount = snapshot.packingItems.count { it.packed }
 
         val planBySpotId = snapshot.parkPlans.associateBy { it.spotId }
@@ -81,7 +82,7 @@ object IosHtmlShioriGenerator {
         sb.appendLine("  <div class=\"kpi-row\">")
         sb.appendLine("    <span class=\"kpi\">🗓 予定 ${resolvedEvents.size}件</span>")
         sb.appendLine("    <span class=\"kpi\">🏨 宿泊 ${hotels.size}件</span>")
-        sb.appendLine("    <span class=\"kpi\">🧳 持ち物 ${packedCount}/${snapshot.packingItems.size}</span>")
+        sb.appendLine("    <span class=\"kpi\">🧳 準備 ${preparedCount}/${snapshot.packingItems.size}・荷入れ ${packedCount}/${snapshot.packingItems.size}</span>")
         if (activeParkSpots.isNotEmpty()) {
             sb.appendLine("    <span class=\"kpi\">🎢 3パーク ${activeParkSpots.size}件</span>")
         }
@@ -197,22 +198,25 @@ object IosHtmlShioriGenerator {
 
         // Section 3: Packing List
         sb.appendLine("<section id=\"packing\" class=\"section\">")
-        sb.appendLine("  <h2 class=\"sec-title\">🧳 持ち物リスト（${packedCount}/${snapshot.packingItems.size} 準備済）</h2>")
+        sb.appendLine("  <h2 class=\"sec-title\">🧳 持ち物リスト（準備 ${preparedCount}/${snapshot.packingItems.size} ・ 荷入れ ${packedCount}/${snapshot.packingItems.size}）</h2>")
         if (snapshot.packingItems.isEmpty()) {
             sb.appendLine("  <p class=\"empty\">持ち物はまだ登録されていません。</p>")
         } else {
             PackingCategory.entries.forEach { cat ->
                 val items = snapshot.packingItems.filter { it.resolvedCategory == cat }
                 if (items.isNotEmpty()) {
+                    val catPrepared = items.count { it.prepared }
                     val catPacked = items.count { it.packed }
                     sb.appendLine("  <div class=\"card\">")
-                    sb.appendLine("    <div class=\"sub-title\">${esc(cat.labelJa)}（${catPacked}/${items.size}）</div>")
+                    sb.appendLine("    <div class=\"sub-title\">${esc(cat.labelJa)}（準備 ${catPrepared}/${items.size} ・ 荷入れ ${catPacked}/${items.size}）</div>")
                     sb.appendLine("    <ul class=\"check-list\">")
                     items.forEach { item ->
-                        val mark = if (item.packed) "☑" else "☐"
-                        val cls = if (item.packed) "check-item done" else "check-item"
+                        val prepMark = if (item.prepared) "☑" else "☐"
+                        val packMark = if (item.packed) "☑" else "☐"
+                        val cls = if (item.isFullyDone) "check-item done" else "check-item"
                         val qty = if (item.quantityInt > 1) " ×${item.quantityInt}" else ""
-                        sb.append("      <li class=\"$cls\"><span class=\"chk\">$mark</span>")
+                        sb.append("      <li class=\"$cls\">")
+                        sb.append("<span class=\"chk-dual\"><span class=\"chk-pill ${if (item.prepared) "chk-on" else ""}\">準$prepMark</span><span class=\"chk-pill ${if (item.packed) "chk-pack-on" else ""}\">入$packMark</span></span> ")
                         sb.append("<span class=\"chk-name\">${esc(item.name)}${esc(qty)}</span>")
                         if (item.essential) sb.append(" <span class=\"tag-essential\">必須</span>")
                         if (item.assigneeName.isNotBlank()) sb.append(" <span class=\"tag-who\">${esc(item.assigneeName)}</span>")
@@ -561,6 +565,28 @@ object IosHtmlShioriGenerator {
           width: 22px;
           font-weight: 700;
           color: $accentHex;
+        }
+        .chk-dual {
+          display: inline-block;
+          margin-right: 4px;
+        }
+        .chk-pill {
+          display: inline-block;
+          font-size: 11px;
+          font-weight: 700;
+          padding: 1px 5px;
+          border-radius: 5px;
+          margin-right: 3px;
+          background-color: #EFECE5;
+          color: #5C5863;
+        }
+        .chk-pill.chk-on {
+          background-color: $softBgHex;
+          color: $accentHex;
+        }
+        .chk-pill.chk-pack-on {
+          background-color: #E3F4EA;
+          color: #166534;
         }
         .tag-essential {
           display: inline-block;

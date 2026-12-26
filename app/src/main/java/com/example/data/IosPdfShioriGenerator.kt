@@ -194,23 +194,26 @@ object IosPdfShioriGenerator {
             }
 
             // 3. Packing List
+            val preparedCount = snapshot.packingItems.count { it.prepared }
             val packedCount = snapshot.packingItems.count { it.packed }
-            drawSectionHeader("持ち物リスト（${packedCount}/${snapshot.packingItems.size} 準備済）")
+            drawSectionHeader("持ち物リスト（準備 ${preparedCount}/${snapshot.packingItems.size} ・ 荷入れ ${packedCount}/${snapshot.packingItems.size}）")
             if (snapshot.packingItems.isEmpty()) {
                 drawMutedNote("持ち物はまだ登録されていません。")
             } else {
                 PackingCategory.entries.forEach { cat ->
                     val items = snapshot.packingItems.filter { it.resolvedCategory == cat }
                     if (items.isNotEmpty()) {
-                        val catDone = items.count { it.packed }
-                        drawSubHeading("${cat.labelJa}（$catDone/${items.size}）")
+                        val catPrepared = items.count { it.prepared }
+                        val catPacked = items.count { it.packed }
+                        drawSubHeading("${cat.labelJa}（準備 $catPrepared/${items.size} ・ 荷入れ $catPacked/${items.size}）")
                         items.forEach { item ->
-                            val mark = if (item.packed) "☑" else "☐"
+                            val prepMark = if (item.prepared) "☑" else "☐"
+                            val packMark = if (item.packed) "☑" else "☐"
                             val qty = if (item.quantityInt > 1) " ×${item.quantityInt}" else ""
                             val essential = if (item.essential) " [必須]" else ""
                             val who = if (item.assigneeName.isNotBlank()) "（${item.assigneeName}）" else ""
                             val note = if (item.note.isNotBlank()) " — ${item.note}" else ""
-                            drawWrappedLine("$mark ${item.name}$qty$essential$who$note", bodyPaint, indent = 8f)
+                            drawWrappedLine("[準$prepMark / 入$packMark] ${item.name}$qty$essential$who$note", bodyPaint, indent = 8f)
                         }
                         cursorY += 6f
                     }
@@ -315,10 +318,11 @@ object IosPdfShioriGenerator {
                 if (trip.startDate.isNotBlank()) add(TravelDateUtils.formatTripPeriod(trip.startDate, trip.endDate))
             }.joinToString("  ／  ")
             val hotelsCount = snapshot.bookings.count { it.resolvedType == BookingType.HOTEL }
+            val preparedCount = snapshot.packingItems.count { it.prepared }
             val packedCount = snapshot.packingItems.count { it.packed }
             val parksCount = snapshot.parkPlans.count { it.resolvedStatus != ParkPlanStatus.NONE }
             val summaryLine = buildString {
-                append("予定 ${snapshot.scheduleEvents.size}件 ・ 宿泊 ${hotelsCount}件 ・ 持ち物 $packedCount/${snapshot.packingItems.size}")
+                append("予定 ${snapshot.scheduleEvents.size}件 ・ 宿泊 ${hotelsCount}件 ・ 準備 $preparedCount/${snapshot.packingItems.size} / 荷入れ $packedCount/${snapshot.packingItems.size}")
                 if (parksCount > 0) append(" ・ 3パーク ${parksCount}件")
             }
 

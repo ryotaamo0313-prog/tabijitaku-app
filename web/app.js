@@ -9,6 +9,8 @@ import {
   watchUserTrips,
   watchTripSubcollection,
   joinTripByInviteCode,
+  upsertMemberPresenceDoc,
+  togglePackingPreparedDoc,
   togglePackingItemDoc,
   addPackingItemDoc,
   deletePackingItemDoc,
@@ -67,6 +69,7 @@ const state = {
   expenses: [],
   parkPlans: [],
   journal: [],
+  memberPresence: [],
   tipBill: "50",
   tipPct: 18,
   tipPeople: 2,
@@ -78,6 +81,8 @@ let db = null;
 let unsubAuth = null;
 let unsubTrips = null;
 let unsubSubs = [];
+let presenceTimer = null;
+let activePresenceTripId = null;
 
 function el(tag, attrs, children) {
   const node = document.createElement(tag);
@@ -131,10 +136,59 @@ function activeTrip() {
   return state.trips.find(t => t.id === state.activeTripId) || state.trips[0] || null;
 }
 
+function isPresenceActive(p) {
+  if (!p || !p.online) return false;
+  const ts = p.lastSeenAt;
+  const ms = ts && typeof ts.toMillis === "function"
+    ? ts.toMillis()
+    : (ts && typeof ts.seconds === "number" ? ts.seconds * 1000 : 0);
+  if (!ms) return true;
+  return (Date.now() - ms) <= 3 * 60 * 1000;
+}
+
+function platformLabelJa(raw) {
+  if (raw === "WEB_IOS") return "iPhone・Web";
+  if (raw === "WEB") return "Web";
+  return "Android";
+}
+
+function stopPresenceHeartbeat(markOffline = false) {
+  if (presenceTimer) {
+    clearInterval(presenceTimer);
+    presenceTimer = null;
+  }
+  if (markOffline && activePresenceTripId && db && state.user) {
+    upsertMemberPresenceDoc(db, activePresenceTripId, state.user, false).catch(() => {});
+  }
+  activePresenceTripId = null;
+}
+
+function startPresenceHeartbeat(tripId) {
+  if (activePresenceTripId && activePresenceTripId !== tripId) {
+    stopPresenceHeartbeat(true);
+  } else if (presenceTimer) {
+    clearInterval(presenceTimer);
+    presenceTimer = null;
+  }
+  if (!tripId || !db || !state.user) return;
+  activePresenceTripId = tripId;
+  const send = () => {
+    if (document.visibilityState === "hidden") return;
+    upsertMemberPresenceDoc(db, tripId, state.user, true).catch(() => {});
+  };
+  send();
+  presenceTimer = setInterval(send, 60_000);
+}
+
 function subscribeTripDetails(tripId) {
   unsubSubs.forEach(fn => fn && fn());
   unsubSubs = [];
-  if (!tripId || !db) return;
+  if (!tripId || !db) {
+    stopPresenceHeartbeat(true);
+    state.memberPresence = [];
+    return;
+  }
+  startPresenceHeartbeat(tripId);
   unsubSubs.push(watchTripSubcollection(db, tripId, "packingItems", d => { state.packing = d; render(); }));
   unsubSubs.push(watchTripSubcollection(db, tripId, "scheduleEvents", d => { state.schedule = d; render(); }));
   unsubSubs.push(watchTripSubcollection(db, tripId, "bookings", d => { state.bookings = d; render(); }));
@@ -142,6 +196,7 @@ function subscribeTripDetails(tripId) {
   unsubSubs.push(watchTripSubcollection(db, tripId, "expenses", d => { state.expenses = d; render(); }));
   unsubSubs.push(watchTripSubcollection(db, tripId, "parkPlans", d => { state.parkPlans = d; render(); }));
   unsubSubs.push(watchTripSubcollection(db, tripId, "journalEntries", d => { state.journal = d; render(); }));
+  unsubSubs.push(watchTripSubcollection(db, tripId, "memberPresence", d => { state.memberPresence = d; render(); }));
 }
 
 function copyTextSafe(text, okMsg) {
@@ -329,15 +384,27 @@ function renderJoinTripCard() {
 
 function renderPackingTab(root, trip) {
   const total = state.packing.length;
+  const prepared = state.packing.filter(x => x.prepared).length;
   const packed = state.packing.filter(x => x.packed).length;
-  const pct = total ? Math.round((packed / total) * 100) : 0;
+  const prepPct = total ? Math.round((prepared / total) * 100) : 0;
+  const packPct = total ? Math.round((packed / total) * 100) : 0;
 
-  root.appendChild(el("div", { className: "card" }, [
-    el("div", { className: "between" }, [
-      el("div", { className: "title", text: `持ち物チェック（${packed}/${total}）` }),
-      el("strong", { style: "color:var(--accent)", text: `${pct}%` })
+  root.appendChild(el("div", { className: "card stack" }, [
+    el("div", { className: "title", text: "持ち物チェック進捗" }),
+    el("div", {}, [
+      el("div", { className: "between" }, [
+        el("span", { className: "muted", style: "font-weight:700;color:var(--accent)", text: `① 準備（${prepared}/${total}）` }),
+        el("strong", { style: "color:var(--accent)", text: `${prepPct}%` })
+      ]),
+      el("div", { className: "progress-bar" }, [el("div", { className: "progress-fill", style: `width:${prepPct}%` })])
     ]),
-    el("div", { className: "progress-bar" }, [el("div", { className: "progress-fill", style: `width:${pct}%` })])
+    el("div", {}, [
+      el("div", { className: "between" }, [
+        el("span", { className: "muted", style: "font-weight:700;color:#15803D", text: `② 荷入れ（${packed}/${total}）` }),
+        el("strong", { style: "color:#15803D", text: `${packPct}%` })
+      ]),
+      el("div", { className: "progress-bar" }, [el("div", { className: "progress-fill pack", style: `width:${packPct}%` })])
+    ])
   ]));
 
   const nameIn = el("input", { className: "input", placeholder: "持ち物を追加（例：モバイルバッテリー）" });
@@ -366,22 +433,46 @@ function renderPackingTab(root, trip) {
   Object.entries(PACKING_CATS).forEach(([catKey, catLabel]) => {
     const items = state.packing.filter(p => (p.category || "OTHER") === catKey);
     if (!items.length) return;
-    const card = el("div", { className: "card" }, [el("div", { className: "title", text: `${catLabel}（${items.length}）` })]);
+    const catPrep = items.filter(x => x.prepared).length;
+    const catPack = items.filter(x => x.packed).length;
+    const card = el("div", { className: "card" }, [
+      el("div", { className: "title", text: `${catLabel}（準備 ${catPrep}/${items.length} ・ 荷入れ ${catPack}/${items.length}）` })
+    ]);
     items.forEach(item => {
-      const cb = el("input", { type: "checkbox", className: "check-box" });
-      cb.checked = !!item.packed;
-      cb.addEventListener("change", () => togglePackingItemDoc(db, trip.id, item.id, !item.packed));
-      card.appendChild(el("div", { className: "check-row" }, [
-        cb,
-        el("div", { style: "flex:1" }, [
-          el("div", { className: item.packed ? "checked-text" : "", text: item.name + (item.quantity > 1 ? ` ×${item.quantity}` : "") }),
-          item.assigneeName ? el("div", { className: "muted", text: "担当: " + item.assigneeName }) : null
+      const fullyDone = Boolean(item.prepared && item.packed);
+      const prepBtn = el("button", {
+        type: "button",
+        className: "stage-pill" + (item.prepared ? " is-prepared" : ""),
+        text: (item.prepared ? "☑ " : "☐ ") + "準備",
+        onClick: () => togglePackingPreparedDoc(db, trip.id, item.id, !item.prepared)
+      });
+      const packBtn = el("button", {
+        type: "button",
+        className: "stage-pill" + (item.packed ? " is-packed" : ""),
+        text: (item.packed ? "☑ " : "☐ ") + "荷入れ",
+        onClick: () => {
+          const nextPacked = !item.packed;
+          togglePackingItemDoc(db, trip.id, item.id, nextPacked, nextPacked && !item.prepared);
+        }
+      });
+
+      card.appendChild(el("div", { className: "packing-card-row" }, [
+        el("div", { className: "between", style: "align-items:center" }, [
+          el("div", { style: "flex:1" }, [
+            el("div", {
+              className: fullyDone ? "checked-text" : "",
+              style: "font-weight:600",
+              text: item.name + (item.quantity > 1 ? ` ×${item.quantity}` : "")
+            }),
+            item.assigneeName ? el("div", { className: "muted", text: "担当: " + item.assigneeName }) : null
+          ]),
+          el("button", {
+            className: "btn btn-sm btn-danger",
+            text: "削除",
+            onClick: () => deletePackingItemDoc(db, trip.id, item.id)
+          })
         ]),
-        el("button", {
-          className: "btn btn-sm btn-danger",
-          text: "削除",
-          onClick: () => deletePackingItemDoc(db, trip.id, item.id)
-        })
+        el("div", { className: "stage-checks" }, [prepBtn, packBtn])
       ]));
     });
     root.appendChild(card);
@@ -716,6 +807,23 @@ function render() {
     render();
   });
 
+  const presenceByUid = Object.fromEntries(
+    state.memberPresence.map(p => [p.uid || p.id, p])
+  );
+  const memberUids = Array.isArray(trip.memberUids) ? trip.memberUids : [];
+  const onlineCount = memberUids.filter(uid => uid === state.user?.uid || isPresenceActive(presenceByUid[uid])).length;
+  const memberPills = memberUids.map(uid => {
+    const p = presenceByUid[uid];
+    const isMe = uid === state.user?.uid;
+    const online = isMe || isPresenceActive(p);
+    const name = (p?.displayName || trip.memberNames?.[uid] || (isMe ? (state.user?.displayName || state.user?.email?.split("@")[0] || "自分") : "メンバー"));
+    const plat = p ? platformLabelJa(p.platform) : (isMe ? "Web" : "");
+    return el("span", { className: "member-pill" + (online ? " is-online" : "") }, [
+      el("span", { className: online ? "dot-online" : "dot-offline" }),
+      el("span", { text: `${name}${isMe ? "(自分)" : ""}${plat ? "・" + plat : ""}` })
+    ]);
+  });
+
   headerRoot.appendChild(el("header", { className: "hero" }, [
     el("div", { className: "hero-top" }, [
       state.trips.length > 1 ? tripSelect : el("span", { className: "pill", text: "☁️ リアルタイム同期中" }),
@@ -728,13 +836,27 @@ function render() {
             copyTextSafe(url, "設定引き継ぎ済みの同行者リンクをコピーしました！");
           }
         }),
-        el("button", { className: "pill", text: "ログアウト", onClick: () => logoutUser(auth) })
+        el("button", {
+          className: "pill",
+          text: "ログアウト",
+          onClick: async () => {
+            stopPresenceHeartbeat(true);
+            await logoutUser(auth);
+          }
+        })
       ])
     ]),
     el("h1", { text: trip.title }),
     el("div", { className: "hero-meta" }, [
       el("span", { text: "📍 " + trip.destination }),
       el("span", { text: `📅 ${formatShortDate(trip.startDate)} 〜 ${formatShortDate(trip.endDate)}` })
+    ]),
+    el("div", { className: "member-strip" }, [
+      el("div", { className: "member-strip-head" }, [
+        el("span", { text: `👥 共有 ${memberUids.length}名・オンライン ${onlineCount}名` }),
+        state.user?.email ? el("span", { style: "opacity:0.85", text: `ログイン：${state.user.email}` }) : null
+      ]),
+      el("div", { className: "member-pills" }, memberPills)
     ])
   ]));
 
@@ -789,6 +911,16 @@ function bootFirebase() {
     render();
   });
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!activePresenceTripId || !db || !state.user) return;
+  upsertMemberPresenceDoc(db, activePresenceTripId, state.user, document.visibilityState === "visible").catch(() => {});
+});
+window.addEventListener("pagehide", () => {
+  if (activePresenceTripId && db && state.user) {
+    upsertMemberPresenceDoc(db, activePresenceTripId, state.user, false).catch(() => {});
+  }
+});
 
 const appliedFromHash = consumeConfigFromUrlHash();
 if (appliedFromHash) {

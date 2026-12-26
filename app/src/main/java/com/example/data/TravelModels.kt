@@ -173,6 +173,7 @@ data class PackingItem(
     val name: String = "",
     val category: String = PackingCategory.OTHER.name,
     val quantity: Long = 1L,
+    val prepared: Boolean = false,
     val packed: Boolean = false,
     val essential: Boolean = false,
     val assigneeName: String = "",
@@ -185,6 +186,9 @@ data class PackingItem(
 
     val quantityInt: Int
         get() = quantity.toInt().coerceIn(1, 99)
+
+    val isFullyDone: Boolean
+        get() = prepared && packed
 }
 
 @Keep
@@ -331,6 +335,61 @@ data class JournalEntry(
 
     val ratingInt: Int
         get() = rating.toInt().coerceIn(1, 5)
+}
+
+enum class PresencePlatform(val labelJa: String) {
+    ANDROID("Android"),
+    WEB_IOS("iPhone・Web"),
+    WEB("Web");
+
+    companion object {
+        fun fromRaw(raw: String): PresencePlatform =
+            entries.firstOrNull { it.name == raw } ?: ANDROID
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MemberPresence(
+    @DocumentId val id: String = "",
+    val tripId: String = "",
+    val uid: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val platform: String = PresencePlatform.ANDROID.name,
+    val online: Boolean = false,
+    @ServerTimestamp val lastSeenAt: Timestamp? = null
+) {
+    val resolvedPlatform: PresencePlatform
+        get() = PresencePlatform.fromRaw(platform)
+
+    fun isActiveNow(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!online) return false
+        val seenMs = lastSeenAt?.toDate()?.time ?: return false
+        return (nowMillis - seenMs) <= 3L * 60L * 1000L
+    }
+
+    fun formatLastSeenJa(nowMillis: Long = System.currentTimeMillis()): String {
+        val seenMs = lastSeenAt?.toDate()?.time ?: return "参加済み"
+        val diffSec = ((nowMillis - seenMs) / 1000L).coerceAtLeast(0L)
+        return when {
+            online && diffSec <= 180L -> "オンライン"
+            diffSec < 60L -> "たった今"
+            diffSec < 3600L -> "${diffSec / 60L}分前"
+            diffSec < 86400L -> "${diffSec / 3600L}時間前"
+            else -> {
+                val cal = Calendar.getInstance().apply { timeInMillis = seenMs }
+                String.format(
+                    Locale.JAPAN,
+                    "%d/%d %02d:%02d",
+                    cal.get(Calendar.MONTH) + 1,
+                    cal.get(Calendar.DAY_OF_MONTH),
+                    cal.get(Calendar.HOUR_OF_DAY),
+                    cal.get(Calendar.MINUTE)
+                )
+            }
+        }
+    }
 }
 
 /**

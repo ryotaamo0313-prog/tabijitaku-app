@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,6 +46,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -89,6 +91,7 @@ fun PackingScreen(
     showUnpackedOnly: Boolean,
     onSelectCategory: (PackingCategory?) -> Unit,
     onToggleUnpackedOnly: () -> Unit,
+    onTogglePrepared: (PackingItem) -> Unit,
     onToggleItem: (PackingItem) -> Unit,
     onAdjustQuantity: (PackingItem, Int) -> Unit,
     onEditItem: (PackingItem) -> Unit,
@@ -126,11 +129,18 @@ fun PackingScreen(
         }
         is UiState.Success -> {
             val allItems = packingState.data
+            val preparedCount = allItems.count { it.prepared }
             val packedCount = allItems.count { it.packed }
             val totalCount = allItems.size
-            val progress = if (totalCount == 0) 0f else packedCount.toFloat() / totalCount.toFloat()
-            val animatedProgress by animateFloatAsState(
-                targetValue = progress,
+            val preparedProgress = if (totalCount == 0) 0f else preparedCount.toFloat() / totalCount.toFloat()
+            val packedProgress = if (totalCount == 0) 0f else packedCount.toFloat() / totalCount.toFloat()
+            val animatedPreparedProgress by animateFloatAsState(
+                targetValue = preparedProgress,
+                animationSpec = spring(stiffness = 300f),
+                label = "preparedProgress"
+            )
+            val animatedPackedProgress by animateFloatAsState(
+                targetValue = packedProgress,
                 animationSpec = spring(stiffness = 300f),
                 label = "packingProgress"
             )
@@ -138,8 +148,8 @@ fun PackingScreen(
             val filteredItems = remember(allItems, selectedCategory, showUnpackedOnly) {
                 allItems.filter { item ->
                     val matchesCategory = selectedCategory == null || item.resolvedCategory == selectedCategory
-                    val matchesPacked = !showUnpackedOnly || !item.packed
-                    matchesCategory && matchesPacked
+                    val matchesIncomplete = !showUnpackedOnly || !item.isFullyDone
+                    matchesCategory && matchesIncomplete
                 }
             }
             val grouped = remember(filteredItems) {
@@ -154,9 +164,11 @@ fun PackingScreen(
                 // Packing readiness summary card
                 item(key = "packing_summary") {
                     PackingSummaryCard(
+                        preparedCount = preparedCount,
                         packedCount = packedCount,
                         totalCount = totalCount,
-                        progress = animatedProgress,
+                        preparedProgress = animatedPreparedProgress,
+                        packedProgress = animatedPackedProgress,
                         onOpenPresets = onOpenPresets,
                         onOpenAiPacking = onOpenAiPacking
                     )
@@ -180,7 +192,7 @@ fun PackingScreen(
                         FilterChip(
                             selected = showUnpackedOnly,
                             onClick = onToggleUnpackedOnly,
-                            label = { Text("未準備のみ") },
+                            label = { Text("未完了のみ") },
                             modifier = Modifier.testTag("filter_unpacked_only")
                         )
                         PackingCategory.entries.forEach { category ->
@@ -224,7 +236,7 @@ fun PackingScreen(
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = if (showUnpackedOnly) "表示中の持ち物はすべて準備完了です！" else "該当する持ち物がありません",
+                                    text = if (showUnpackedOnly) "表示中の持ち物はすべて準備・荷入れ完了です！" else "該当する持ち物がありません",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -253,9 +265,10 @@ fun PackingScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(Modifier.width(8.dp))
+                                val catPrepared = categoryItems.count { it.prepared }
                                 val catPacked = categoryItems.count { it.packed }
                                 Text(
-                                    text = "$catPacked/${categoryItems.size}",
+                                    text = "準備 $catPrepared/${categoryItems.size} ・ 荷入れ $catPacked/${categoryItems.size}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontFamily = OutfitDisplayFamily,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -268,7 +281,8 @@ fun PackingScreen(
                         ) { item ->
                             PackingItemCard(
                                 item = item,
-                                onToggle = { onToggleItem(item) },
+                                onTogglePrepared = { onTogglePrepared(item) },
+                                onTogglePacked = { onToggleItem(item) },
                                 onAdjustQuantity = { delta -> onAdjustQuantity(item, delta) },
                                 onClick = { onEditItem(item) },
                                 onDelete = { onDeleteItem(item) }
@@ -283,9 +297,11 @@ fun PackingScreen(
 
 @Composable
 private fun PackingSummaryCard(
+    preparedCount: Int,
     packedCount: Int,
     totalCount: Int,
-    progress: Float,
+    preparedProgress: Float,
+    packedProgress: Float,
     onOpenPresets: () -> Unit,
     onOpenAiPacking: () -> Unit
 ) {
@@ -296,73 +312,134 @@ private fun PackingSummaryCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(64.dp)) {
-                CircularProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxSize(),
-                    strokeWidth = 6.dp,
-                    strokeCap = StrokeCap.Round,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    color = if (progress >= 1f && totalCount > 0) {
-                        MaterialTheme.colorScheme.tertiary
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    }
-                )
-                Text(
-                    text = "${(progress * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = OutfitDisplayFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Spacer(Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (totalCount > 0 && packedCount == totalCount) "パッキング完了！" else "パッキング進捗",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "$packedCount / $totalCount アイテム準備済み",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onOpenAiPacking,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("open_ai_packing_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(62.dp)) {
+                    CircularProgressIndicator(
+                        progress = { packedProgress },
+                        modifier = Modifier.fillMaxSize(),
+                        strokeWidth = 6.dp,
+                        strokeCap = StrokeCap.Round,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (packedProgress >= 1f && totalCount > 0) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
+                    Text(
+                        text = "${(packedProgress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = OutfitDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (totalCount > 0 && packedCount == totalCount && preparedCount == totalCount) {
+                            "準備・荷入れ完了！"
+                        } else {
+                            "パッキング進捗"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    // 準備 progress row
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "① 準備",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "$preparedCount / $totalCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = OutfitDisplayFamily,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { preparedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
-                        Spacer(Modifier.width(5.dp))
-                        Text("AI提案", style = MaterialTheme.typography.labelMedium)
                     }
-                    OutlinedButton(
-                        onClick = onOpenPresets,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("open_packing_presets_button")
-                    ) {
-                        Text("定番セット", style = MaterialTheme.typography.labelMedium)
+                    // 荷入れ progress row
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "② 荷入れ",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                            Text(
+                                text = "$packedCount / $totalCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = OutfitDisplayFamily,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { packedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = MaterialTheme.colorScheme.tertiary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
                     }
+                }
+            }
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onOpenAiPacking,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("open_ai_packing_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text("AI提案", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = onOpenPresets,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("open_packing_presets_button")
+                ) {
+                    Text("定番セット", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -372,13 +449,15 @@ private fun PackingSummaryCard(
 @Composable
 private fun PackingItemCard(
     item: PackingItem,
-    onToggle: () -> Unit,
+    onTogglePrepared: () -> Unit,
+    onTogglePacked: () -> Unit,
     onAdjustQuantity: (Int) -> Unit,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val fullyDone = item.isFullyDone
     val containerColor by animateColorAsState(
-        targetValue = if (item.packed) {
+        targetValue = if (fullyDone) {
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
         } else {
             MaterialTheme.colorScheme.surface
@@ -391,7 +470,7 @@ private fun PackingItemCard(
         color = containerColor,
         border = BorderStroke(
             1.dp,
-            if (item.packed) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            if (fullyDone) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
             else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier
@@ -399,141 +478,78 @@ private fun PackingItemCard(
             .clickable(onClick = onClick)
             .testTag("packing_item_card_${item.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp)
         ) {
-            // Check button with 48dp touch target
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggle)
-                    .testTag("packing_toggle_${item.id}"),
-                contentAlignment = Alignment.Center
+            // Top Row: Item name + badges + delete icon
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    modifier = Modifier.size(26.dp),
-                    shape = CircleShape,
-                    color = if (item.packed) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        width = 2.dp,
-                        color = if (item.packed) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline
-                    )
-                ) {
-                    if (item.packed) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 4.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (item.packed) FontWeight.Normal else FontWeight.Medium,
-                        color = if (item.packed) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        textDecoration = if (item.packed) TextDecoration.LineThrough else TextDecoration.None,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (item.essential) {
-                        Spacer(Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = "必須",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-                if (item.assigneeName.isNotBlank() || item.note.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (item.assigneeName.isNotBlank()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (fullyDone) FontWeight.Normal else FontWeight.Medium,
+                            color = if (fullyDone) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            textDecoration = if (fullyDone) TextDecoration.LineThrough else TextDecoration.None,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (item.essential) {
+                            Spacer(Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
-                                    text = "担当:${item.assigneeName}",
+                                    text = "必須",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
-                        if (item.note.isNotBlank()) {
-                            Text(
-                                text = item.note,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
+                    }
+                    if (item.assigneeName.isNotBlank() || item.note.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (item.assigneeName.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                ) {
+                                    Text(
+                                        text = "担当:${item.assigneeName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (item.note.isNotBlank()) {
+                                Text(
+                                    text = item.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
                         }
                     }
-                }
-            }
-
-            // Quantity controls (full 48dp IconButton targets)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { onAdjustQuantity(-1) },
-                    enabled = item.quantityInt > 1,
-                    modifier = Modifier.testTag("qty_minus_${item.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Remove,
-                        contentDescription = stringResource(R.string.cd_decrease_qty),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Text(
-                    text = "×${item.quantityInt}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = OutfitDisplayFamily,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                IconButton(
-                    onClick = { onAdjustQuantity(1) },
-                    enabled = item.quantityInt < 99,
-                    modifier = Modifier.testTag("qty_plus_${item.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.cd_increase_qty),
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
                 IconButton(
                     onClick = onDelete,
@@ -547,6 +563,133 @@ private fun PackingItemCard(
                     )
                 }
             }
+
+            Spacer(Modifier.height(4.dp))
+
+            // Bottom Row: Dual checkboxes (準備 & 荷入れ) + Quantity stepper (all >= 48dp touch targets)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PackingStageCheckPill(
+                        label = "準備",
+                        checked = item.prepared,
+                        activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        activeCheckColor = MaterialTheme.colorScheme.primary,
+                        activeOnCheckColor = MaterialTheme.colorScheme.onPrimary,
+                        activeTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = onTogglePrepared,
+                        testTag = "packing_prepared_toggle_${item.id}"
+                    )
+                    PackingStageCheckPill(
+                        label = "荷入れ",
+                        checked = item.packed,
+                        activeContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        activeCheckColor = MaterialTheme.colorScheme.tertiary,
+                        activeOnCheckColor = MaterialTheme.colorScheme.onTertiary,
+                        activeTextColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        onClick = onTogglePacked,
+                        testTag = "packing_packed_toggle_${item.id}"
+                    )
+                }
+
+                // Quantity controls (full 48dp IconButton targets)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { onAdjustQuantity(-1) },
+                        enabled = item.quantityInt > 1,
+                        modifier = Modifier.testTag("qty_minus_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = stringResource(R.string.cd_decrease_qty),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = "×${item.quantityInt}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = OutfitDisplayFamily,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(
+                        onClick = { onAdjustQuantity(1) },
+                        enabled = item.quantityInt < 99,
+                        modifier = Modifier.testTag("qty_plus_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.cd_increase_qty),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackingStageCheckPill(
+    label: String,
+    checked: Boolean,
+    activeContainerColor: androidx.compose.ui.graphics.Color,
+    activeCheckColor: androidx.compose.ui.graphics.Color,
+    activeOnCheckColor: androidx.compose.ui.graphics.Color,
+    activeTextColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (checked) activeContainerColor else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(
+            width = if (checked) 1.5.dp else 1.dp,
+            color = if (checked) activeCheckColor else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(20.dp),
+                shape = RoundedCornerShape(6.dp),
+                color = if (checked) activeCheckColor else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.8.dp,
+                    color = if (checked) activeCheckColor else MaterialTheme.colorScheme.outline
+                )
+            ) {
+                if (checked) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "${label}完了",
+                            tint = activeOnCheckColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
+                color = if (checked) activeTextColor else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

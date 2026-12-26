@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,12 +21,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -107,9 +110,11 @@ import com.example.data.BookingItem
 import com.example.data.BookingType
 import com.example.data.ExpenseItem
 import com.example.data.JournalEntry
+import com.example.data.MemberPresence
 import com.example.data.PackingItem
 import com.example.data.ParkSpotCategory
 import com.example.data.PrepTask
+import com.example.data.PresencePlatform
 import com.example.data.ScheduleCategory
 import com.example.data.ScheduleEvent
 import com.example.data.ScheduleTimeZoneMode
@@ -130,6 +135,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 fun AppContent() {
@@ -205,6 +211,7 @@ private fun AuthenticatedTravelApp(
     val guideItemsState by viewModel.guideItemsState.collectAsStateWithLifecycle()
     val parkPlansState by viewModel.parkPlansState.collectAsStateWithLifecycle()
     val journalEntriesState by viewModel.journalEntriesState.collectAsStateWithLifecycle()
+    val memberPresence by viewModel.memberPresenceState.collectAsStateWithLifecycle()
     val aiState by viewModel.aiState.collectAsStateWithLifecycle()
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
 
@@ -213,6 +220,42 @@ private fun AuthenticatedTravelApp(
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    // Real-time online presence heartbeat for the active trip
+    LaunchedEffect(activeTrip?.id, userDisplayName, userEmail) {
+        val tripId = activeTrip?.id ?: return@LaunchedEffect
+        val name = userDisplayName?.takeIf { it.isNotBlank() }
+            ?: activeTrip?.memberNames?.get(currentUserId)?.takeIf { it.isNotBlank() }
+            ?: "メンバー"
+        val email = userEmail.orEmpty()
+        while (true) {
+            viewModel.updateMyPresence(
+                tripId = tripId,
+                displayName = name,
+                email = email,
+                online = true
+            )
+            delay(60_000L)
+        }
+    }
+
+    DisposableEffect(activeTrip?.id, userDisplayName, userEmail) {
+        val tripId = activeTrip?.id
+        val name = userDisplayName?.takeIf { it.isNotBlank() }
+            ?: activeTrip?.memberNames?.get(currentUserId)?.takeIf { it.isNotBlank() }
+            ?: "メンバー"
+        val email = userEmail.orEmpty()
+        onDispose {
+            if (!tripId.isNullOrBlank()) {
+                viewModel.updateMyPresence(
+                    tripId = tripId,
+                    displayName = name,
+                    email = email,
+                    online = false
+                )
+            }
         }
     }
 
@@ -293,7 +336,7 @@ private fun AuthenticatedTravelApp(
 
     val tripsList = (tripsState as? UiState.Success)?.data.orEmpty()
     val unpackedCount = remember(packingState) {
-        (packingState as? UiState.Success)?.data?.count { !it.packed } ?: 0
+        (packingState as? UiState.Success)?.data?.count { !it.isFullyDone } ?: 0
     }
     val memberSuggestions = remember(activeTrip, userDisplayName) {
         val names = activeTrip?.memberNames?.values?.filter { it.isNotBlank() }.orEmpty()
@@ -489,6 +532,10 @@ private fun AuthenticatedTravelApp(
                                     TripBoardingHeader(
                                         trip = trip,
                                         tripCount = tripsList.size,
+                                        currentUserId = currentUserId,
+                                        userDisplayName = userDisplayName,
+                                        userEmail = userEmail,
+                                        memberPresence = memberPresence,
                                         onOpenSwitcher = { showTripSwitcher = true },
                                         onOpenAiChat = { openAiChat() },
                                         onOpenSharing = { showTripSharing = true },
@@ -507,6 +554,7 @@ private fun AuthenticatedTravelApp(
                                                 showUnpackedOnly = showUnpackedOnly,
                                                 onSelectCategory = viewModel::selectPackingCategory,
                                                 onToggleUnpackedOnly = viewModel::toggleUnpackedOnly,
+                                                onTogglePrepared = { item -> viewModel.togglePackingPrepared(trip.id, item) },
                                                 onToggleItem = { item -> viewModel.togglePackingItem(trip.id, item) },
                                                 onAdjustQuantity = { item, delta ->
                                                     viewModel.adjustPackingQuantity(trip.id, item, delta)
@@ -945,6 +993,9 @@ private fun AuthenticatedTravelApp(
         TripSharingSheet(
             trip = currentTrip,
             currentUserId = currentUserId,
+            currentUserDisplayName = userDisplayName,
+            currentUserEmail = userEmail,
+            memberPresence = memberPresence,
             exportSnapshot = exportSnapshot,
             onGenerateInviteCode = { viewModel.generateInviteCode(currentTrip) },
             onJoinByCode = { code ->
@@ -1251,6 +1302,10 @@ private fun AuthenticatedTravelApp(
 private fun TripBoardingHeader(
     trip: Trip,
     tripCount: Int,
+    currentUserId: String,
+    userDisplayName: String?,
+    userEmail: String?,
+    memberPresence: List<MemberPresence>,
     onOpenSwitcher: () -> Unit,
     onOpenAiChat: () -> Unit,
     onOpenSharing: () -> Unit,
@@ -1263,6 +1318,9 @@ private fun TripBoardingHeader(
     }
     val periodText = remember(trip.startDate, trip.endDate) {
         TravelDateUtils.formatTripPeriod(trip.startDate, trip.endDate)
+    }
+    val presenceByUid = remember(memberPresence) {
+        memberPresence.associateBy { it.uid.ifBlank { it.id } }
     }
 
     Surface(
@@ -1469,7 +1527,99 @@ private fun TripBoardingHeader(
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                // Shared members & live login/online status bar (tappable to open sharing/members sheet)
+                val onlineCount = trip.memberUids.count { uid ->
+                    uid == currentUserId || presenceByUid[uid]?.isActiveNow() == true
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenSharing)
+                        .testTag("header_shared_members_strip")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Group,
+                            contentDescription = "共有メンバーとログイン状況",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (trip.isShared) {
+                                "共有${trip.memberUids.size}名・接続中${onlineCount}名"
+                            } else {
+                                "ログイン中"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        trip.memberUids.forEach { uid ->
+                            val presence = presenceByUid[uid]
+                            val isMe = uid == currentUserId
+                            val isOnline = isMe || presence?.isActiveNow() == true
+                            val rawName = presence?.displayName?.takeIf { it.isNotBlank() }
+                                ?: trip.memberNames[uid]?.takeIf { it.isNotBlank() }
+                                ?: if (isMe) (userDisplayName?.takeIf { it.isNotBlank() } ?: userEmail?.substringBefore('@') ?: "あなた") else "メンバー"
+                            val platformSuffix = when {
+                                presence != null -> when (presence.resolvedPlatform) {
+                                    PresencePlatform.ANDROID -> "Android"
+                                    PresencePlatform.WEB_IOS -> "iPhone"
+                                    PresencePlatform.WEB -> "Web"
+                                }
+                                isMe -> "Android"
+                                else -> ""
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isOnline) Color.White.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.18f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isOnline) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.45f)
+                                            )
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(rawName)
+                                            if (isMe) append("(自分)")
+                                            if (platformSuffix.isNotBlank()) {
+                                                append("・")
+                                                append(platformSuffix)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
                 DualClockHeaderStrip(
                     timeZoneId = trip.resolvedTimeZoneId,
                     referenceDateIso = trip.startDate,

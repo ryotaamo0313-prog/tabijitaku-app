@@ -224,8 +224,89 @@ body {
 }
 .textarea { min-height: 84px; resize: vertical; }
 
-.progress-bar { height: 8px; background: var(--surface-alt); border-radius: 999px; overflow: hidden; margin: 8px 0 4px; }
+.progress-bar { height: 8px; background: var(--surface-alt); border-radius: 999px; overflow: hidden; margin: 6px 0 2px; }
 .progress-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.25s ease; }
+.progress-fill.pack { background: #15803D; }
+
+.member-strip {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.member-strip-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.member-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.member-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.20);
+  color: rgba(255, 255, 255, 0.90);
+}
+.member-pill.is-online {
+  background: rgba(255, 255, 255, 0.25);
+  color: #fff;
+}
+.dot-online, .dot-offline {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.dot-online { background: #4ADE80; }
+.dot-offline { background: rgba(255, 255, 255, 0.45); }
+
+.packing-card-row {
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.packing-card-row:last-child { border-bottom: none; }
+.stage-checks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stage-pill {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 44px;
+}
+.stage-pill.is-prepared {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.stage-pill.is-packed {
+  background: rgba(21, 128, 61, 0.16);
+  border-color: #15803D;
+  color: #15803D;
+}
 
 .check-row {
   display: flex;

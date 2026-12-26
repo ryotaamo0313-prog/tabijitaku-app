@@ -472,4 +472,134 @@ test("Travel Journal Entries CRUD, validation bounds, and cross-user isolation",
   await assertSucceeds(col.doc("log_1").delete());
 });
 
+test("PackingItem dual checkboxes (prepared + packed) validation and updates", async () => {
+  await seedAliceTrip(false);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const col = aliceDb.collection("trips").doc(TRIP_ID).collection("packingItems");
+  const now = pastDate(2000);
+
+  await assertSucceeds(
+    col.doc("item_passport").set({
+      tripId: TRIP_ID,
+      name: "パスポート",
+      category: "ESSENTIALS",
+      quantity: 1,
+      prepared: true,
+      packed: false,
+      essential: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Toggle prepared and packed independently
+  await assertSucceeds(
+    col.doc("item_passport").update({
+      prepared: true,
+      packed: true,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject non-boolean prepared value
+  await assertFails(
+    col.doc("item_passport").update({
+      prepared: "yes",
+      updatedAt: pastDate(300),
+    })
+  );
+});
+
+test("Member Presence: self-write only, member read, non-member denied", async () => {
+  await seedAliceTrip(true);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate(2000);
+
+  // Bob joins Alice's trip
+  await assertSucceeds(
+    bobDb.collection("trips").doc(TRIP_ID).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      updatedAt: now,
+    })
+  );
+
+  const alicePresenceRef = aliceDb.collection("trips").doc(TRIP_ID).collection("memberPresence").doc(ALICE_UID);
+  const bobPresenceRef = bobDb.collection("trips").doc(TRIP_ID).collection("memberPresence").doc(BOB_UID);
+
+  // Alice writes her own Android presence
+  await assertSucceeds(
+    alicePresenceRef.set({
+      tripId: TRIP_ID,
+      uid: ALICE_UID,
+      displayName: "Alice",
+      email: "alice@example.com",
+      platform: "ANDROID",
+      online: true,
+      lastSeenAt: now,
+    })
+  );
+
+  // Bob writes his own iPhone Web presence
+  await assertSucceeds(
+    bobPresenceRef.set({
+      tripId: TRIP_ID,
+      uid: BOB_UID,
+      displayName: "Bob",
+      email: "bob@example.com",
+      platform: "WEB_IOS",
+      online: true,
+      lastSeenAt: now,
+    })
+  );
+
+  // Members can list all presence documents
+  await assertSucceeds(
+    aliceDb.collection("trips").doc(TRIP_ID).collection("memberPresence").get()
+  );
+
+  // Bob cannot overwrite Alice's presence
+  await assertFails(
+    bobDb.collection("trips").doc(TRIP_ID).collection("memberPresence").doc(ALICE_UID).set({
+      tripId: TRIP_ID,
+      uid: ALICE_UID,
+      displayName: "Hacked",
+      platform: "WEB",
+      online: false,
+      lastSeenAt: pastDate(500),
+    })
+  );
+
+  // Non-member Charlie cannot read or write presence
+  await assertFails(
+    charlieDb.collection("trips").doc(TRIP_ID).collection("memberPresence").get()
+  );
+  await assertFails(
+    charlieDb.collection("trips").doc(TRIP_ID).collection("memberPresence").doc(CHARLIE_UID).set({
+      tripId: TRIP_ID,
+      uid: CHARLIE_UID,
+      displayName: "Charlie",
+      platform: "ANDROID",
+      online: true,
+      lastSeenAt: pastDate(500),
+    })
+  );
+
+  // Alice can update her own heartbeat
+  await assertSucceeds(
+    alicePresenceRef.set({
+      tripId: TRIP_ID,
+      uid: ALICE_UID,
+      displayName: "Alice",
+      email: "alice@example.com",
+      platform: "ANDROID",
+      online: false,
+      lastSeenAt: pastDate(300),
+    })
+  );
+});
+
+
 
